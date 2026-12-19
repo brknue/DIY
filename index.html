@@ -92,10 +92,27 @@ footer button{background:none;border:0;padding:0;text-decoration:underline;curso
       <button class="iconbtn" id="theme" type="button" aria-label="Dark mode"></button>
     </div>
   </header>
-  <main style="padding:clamp(72px,18vh,180px) 0;text-align:center">
-    <h1 class="vh">DIY</h1>
-    <p style="font-size:16px;color:var(--mut)">DIY projects coming soon.</p>
+  <main>
+    <h1 class="crb-heading">DIY</h1>
+    <label class="vh" for="q">Search projects</label>
+    <input class="search" id="q" type="search" autocomplete="off" placeholder="Search projects, tools or materials">
+    <div class="bar" style="flex-wrap:wrap">
+      <span>
+        <label>Max cost <select id="fCost"><option value="">any</option><option value="20">≤ 20 €</option><option value="100">≤ 100 €</option><option value="500">≤ 500 €</option></select></label>
+        <label>Time <select id="fTime"><option value="">any</option><option value="1">≤ 1 h</option><option value="4">≤ 4 h</option><option value="24">≤ 1 day</option></select></label>
+        <label>Level <select id="fLevel"><option value="">any</option><option value="1">Easy</option><option value="2">Medium</option><option value="3">Hard</option></select></label>
+      </span>
+      <span class="views" role="group" aria-label="View"><button type="button" id="vList" aria-pressed="true">List</button><button type="button" id="vGrid" aria-pressed="false">Grid</button></span>
+    </div>
+    <p class="note" id="count" aria-live="polite"></p>
+    <ul id="items"></ul>
+    <p class="empty" id="empty" hidden>No project matches.</p>
+    <p class="note">Costs and times are rough estimates for materials and hands-on work.</p>
   </main>
+  <dialog id="dlg" aria-labelledby="dName"><div class="dlg">
+    <div class="dhead"><h2 id="dName"></h2><button class="iconbtn" id="dClose" type="button" aria-label="Close">✕</button></div>
+    <div id="dBody"></div>
+  </div></dialog>
   <footer><span>DIY</span><a href="https://github.com/brknue/DIY">GitHub</a></footer>
 </div>
 <script src="/Claude/plain/i18n.js?v=ef67e6073e"></script>
@@ -114,14 +131,53 @@ footer button{background:none;border:0;padding:0;text-decoration:underline;curso
     theme.title=dark?(t.light||'Light mode'):(t.dark||'Dark mode');
     theme.setAttribute('aria-label',theme.title);
     document.querySelector('#themeColor').content=dark?'#030303':'#faf9f7';
-    const messages={de:'DIY-Projekte folgen bald.',tr:'Kendin yap projeleri yakında burada.',es:'Próximamente habrá proyectos de bricolaje.',fr:'Projets de bricolage à venir.',it:'Progetti fai da te in arrivo.',pt:'Projetos DIY em breve.'};
-    const message=document.querySelector('main p');
-    message.lang=messages[select.value]?select.value:'en';
-    message.textContent=messages[select.value]||'DIY projects coming soon.';
   }
   theme.onclick=()=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';save('theme',root.dataset.theme);paint()};
   select.onchange=()=>{save('lang',select.value);paint()};
   paint();
+})();
+</script>
+<script src="projects.js?v=1"></script>
+<script>
+(function () {
+  'use strict';
+  var P = window.DIY_PROJECTS, $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var LV = ['', 'Easy', 'Medium', 'Hard'];
+  var hours = function (h) { return h < 1 ? Math.round(h * 60) + ' min' : h >= 24 ? Math.round(h / 8) + ' work days' : h + ' h'; };
+  var norm = function (s) { return String(s).toLowerCase(); };
+  var view = null; try { view = localStorage.getItem('plain.view'); } catch (e) {}
+  view = (view || (matchMedia('(min-width: 900px)').matches ? 'grid' : 'list')) === 'grid' ? 'grid' : 'list';
+  function applyView() { document.body.classList.toggle('grid', view === 'grid'); $('vList').setAttribute('aria-pressed', String(view === 'list')); $('vGrid').setAttribute('aria-pressed', String(view === 'grid')); }
+  $('vList').onclick = function () { view = 'list'; try { localStorage.setItem('plain.view', view); } catch (e) {} applyView(); };
+  $('vGrid').onclick = function () { view = 'grid'; try { localStorage.setItem('plain.view', view); } catch (e) {} applyView(); };
+  function draw() {
+    var q = norm($('q').value).split(/\s+/).filter(Boolean), c = +$('fCost').value, t = +$('fTime').value, l = +$('fLevel').value;
+    var res = P.filter(function (p) {
+      var hay = norm([p.name, p.desc, p.tags.join(' '), p.tools.join(' '), p.materials.join(' ')].join(' '));
+      return q.every(function (w) { return hay.indexOf(w) >= 0; }) && (!c || p.cost <= c) && (!t || p.time <= t) && (!l || p.level === l);
+    });
+    $('count').textContent = res.length + (res.length === 1 ? ' project' : ' projects');
+    $('empty').hidden = res.length > 0;
+    $('items').innerHTML = res.map(function (p) {
+      return '<li class="item"><button type="button" data-id="' + p.id + '"><span class="name">' + p.icon + ' ' + esc(p.name) + '</span><span class="desc">' + esc(p.desc) + '</span>' +
+        '<span class="meta">≈ ' + p.cost + ' € · ' + hours(p.time) + ' · ' + LV[p.level] + ' · ' + p.tools.length + ' tools</span></button></li>';
+    }).join('');
+  }
+  $('items').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-id]'); if (!b) return;
+    var p = P.find(function (x) { return x.id === b.getAttribute('data-id'); });
+    $('dName').textContent = p.icon + ' ' + p.name;
+    var list = function (a, tag) { return '<' + tag + '>' + a.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</' + tag + '>'; };
+    $('dBody').innerHTML = '<p>' + esc(p.desc) + '</p><p class="note">≈ ' + p.cost + ' € · ' + hours(p.time) + ' · ' + LV[p.level] + ' · ' + esc(p.tags.join(', ')) + '</p>' +
+      '<h3>Tools</h3>' + list(p.tools, 'ul') + '<h3>Materials</h3>' + list(p.materials, 'ul') + '<h3>Steps</h3>' + list(p.steps, 'ol') +
+      (p.link ? '<p><a href="' + esc(p.link) + '">Full plan (PDF)</a></p>' : '');
+    $('dlg').showModal();
+  });
+  $('dClose').onclick = function () { $('dlg').close(); };
+  $('dlg').addEventListener('click', function (e) { if (e.target === $('dlg')) $('dlg').close(); });
+  ['q', 'fCost', 'fTime', 'fLevel'].forEach(function (id) { $(id).addEventListener('input', draw); });
+  applyView(); draw();
 })();
 </script>
 </body></html>
