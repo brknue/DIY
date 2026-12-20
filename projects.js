@@ -1,5 +1,6 @@
 /* DIY project cards. cost: rough euro estimate for materials; time: hours of work; level 1 easy … 3 hard.
-   Add a project by adding an entry here. */
+   Add a project by adding an entry here. Optional photo: 'img/<id>.jpg' (add the file to img/).
+   Your own builds can be made on the page with "Add your build", then "Copy for projects.js". */
 window.DIY_PROJECTS = [
   { id: 'hydro', name: 'Micro hydropower plant', icon: '💧', level: 3, cost: 4500, time: 80, tags: ['electronics', 'water', 'ESP32'],
     desc: 'A small stream-powered plant that runs a house off-grid: Pelton turbine, 48 V battery and an ESP32 controller.',
