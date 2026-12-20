@@ -53,6 +53,10 @@ select{max-width:46vw}
 :focus-visible{outline:2px solid var(--fg);outline-offset:2px}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg);padding:0;width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
 dialog::backdrop{background:rgba(0,0,0,.4)}
+.thumb{float:right;width:72px;height:72px;object-fit:cover;border-radius:8px;margin:0 0 4px 10px}.grid .thumb{float:none;width:100%;height:140px;margin:0 0 6px}
+.photo{width:100%;max-height:320px;object-fit:cover;border-radius:8px}
+#addForm label{display:block;margin:8px 0 2px;font-size:14px}#addForm input,#addForm textarea,#addForm select{width:100%;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit}
+#addForm textarea{min-height:64px}.row2{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .dlg{padding:20px;overflow:auto}
 .dhead{display:flex;justify-content:space-between;align-items:start;gap:12px}
 .dhead h2{margin:0;font-size:22px}
@@ -105,6 +109,7 @@ footer button{background:none;border:0;padding:0;text-decoration:underline;curso
       <span class="views" role="group" aria-label="View"><button type="button" id="vList" aria-pressed="true">List</button><button type="button" id="vGrid" aria-pressed="false">Grid</button></span>
     </div>
     <p class="note" id="count" aria-live="polite"></p>
+    <p><button type="button" class="navbtn" id="addBtn">＋ Add your build</button></p>
     <ul id="items"></ul>
     <p class="empty" id="empty" hidden>No project matches.</p>
     <p class="note">Costs and times are rough estimates for materials and hands-on work.</p>
@@ -113,6 +118,20 @@ footer button{background:none;border:0;padding:0;text-decoration:underline;curso
     <div class="dhead"><h2 id="dName"></h2><button class="iconbtn" id="dClose" type="button" aria-label="Close">✕</button></div>
     <div id="dBody"></div>
   </div></dialog>
+  <dialog id="addDlg" aria-labelledby="aName"><form class="dlg" id="addForm" method="dialog">
+    <div class="dhead"><h2 id="aName">Add your build</h2><button class="iconbtn" id="aClose" type="button" aria-label="Close">✕</button></div>
+    <p class="note">Your own ESP32, Arduino or other builds. Saved only in this browser; use "Copy for projects.js" on a card to publish it on GitHub.</p>
+    <label for="aTitle">Name</label><input id="aTitle" required maxlength="60">
+    <div class="row2"><div><label for="aIcon">Icon</label><input id="aIcon" maxlength="4" value="🔧"></div><div><label for="aCost">Cost €</label><input id="aCost" type="number" min="0" value="20"></div><div><label for="aTime">Hours</label><input id="aTime" type="number" min="0" step="0.5" value="2"></div><div><label for="aLevel">Level</label><select id="aLevel"><option value="1">Easy</option><option value="2" selected>Medium</option><option value="3">Hard</option></select></div></div>
+    <label for="aTags">Tags (comma separated)</label><input id="aTags" placeholder="ESP32, electronics">
+    <label for="aDesc">What it does</label><textarea id="aDesc" maxlength="400"></textarea>
+    <label for="aTools">Tools (one per line)</label><textarea id="aTools"></textarea>
+    <label for="aMat">Materials (one per line)</label><textarea id="aMat"></textarea>
+    <label for="aSteps">Steps (one per line)</label><textarea id="aSteps"></textarea>
+    <label for="aPhoto">Photo</label><input id="aPhoto" type="file" accept="image/*">
+    <p class="note" id="aMsg" aria-live="polite"></p>
+    <p><button type="submit" class="navbtn" id="aSave">Save build</button></p>
+  </form></dialog>
   <footer><span>DIY</span><a href="https://github.com/brknue/DIY">GitHub</a></footer>
 </div>
 <script src="/Claude/plain/i18n.js?v=ef67e6073e"></script>
@@ -141,7 +160,7 @@ footer button{background:none;border:0;padding:0;text-decoration:underline;curso
 <script>
 (function () {
   'use strict';
-  var P = window.DIY_PROJECTS, $ = function (id) { return document.getElementById(id); };
+  var BUILT = window.DIY_PROJECTS, P = BUILT, $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
   var LV = ['', 'Easy', 'Medium', 'Hard'];
   var hours = function (h) { return h < 1 ? Math.round(h * 60) + ' min' : h >= 24 ? Math.round(h / 8) + ' work days' : h + ' h'; };
@@ -151,6 +170,35 @@ footer button{background:none;border:0;padding:0;text-decoration:underline;curso
   function applyView() { document.body.classList.toggle('grid', view === 'grid'); $('vList').setAttribute('aria-pressed', String(view === 'list')); $('vGrid').setAttribute('aria-pressed', String(view === 'grid')); }
   $('vList').onclick = function () { view = 'list'; try { localStorage.setItem('plain.view', view); } catch (e) {} applyView(); };
   $('vGrid').onclick = function () { view = 'grid'; try { localStorage.setItem('plain.view', view); } catch (e) {} applyView(); };
+  // your own builds: kept in this browser, shown with the others
+  function mine() { try { return JSON.parse(localStorage.getItem('diy.mine') || '[]'); } catch (e) { return []; } }
+  function setMine(a) { try { localStorage.setItem('diy.mine', JSON.stringify(a)); return true; } catch (e) { return false; } }
+  function merge() { P = mine().concat(BUILT); }
+  var lines = function (v) { return v.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); };
+  // photos are shrunk to 800 px JPEG so a few builds fit in browser storage
+  function shrink(file) {
+    return new Promise(function (ok, no) {
+      if (!file) return ok('');
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () { var k = Math.min(1, 800 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.8)); };
+      img.onerror = function () { no(new Error('not an image')); }; img.src = url;
+    });
+  }
+  var safeSrc = function (u) { return /^(data:image\/(jpeg|png|webp);base64,|img\/|\/)/.test(u || '') ? u : ''; };
+  $('addBtn').onclick = function () { $('addForm').reset(); $('aMsg').textContent = ''; $('addDlg').showModal(); };
+  $('aClose').onclick = function () { $('addDlg').close(); };
+  $('addForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    shrink($('aPhoto').files[0]).then(function (photo) {
+      var b = { id: 'mine-' + Date.now().toString(36), mine: true, name: $('aTitle').value.trim(), icon: $('aIcon').value.trim() || '🔧', level: +$('aLevel').value,
+        cost: Math.max(0, +$('aCost').value || 0), time: Math.max(0, +$('aTime').value || 0), tags: ['mine'].concat($('aTags').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean)),
+        desc: $('aDesc').value.trim(), tools: lines($('aTools').value), materials: lines($('aMat').value), steps: lines($('aSteps').value), photo: photo };
+      if (!b.name) return;
+      if (!setMine([b].concat(mine()))) { $('aMsg').textContent = 'Browser storage is full: try a smaller photo or none.'; return; }
+      $('addDlg').close(); merge(); draw();
+    }, function () { $('aMsg').textContent = 'That file is not an image.'; });
+  });
+  merge();
   function draw() {
     var q = norm($('q').value).split(/\s+/).filter(Boolean), c = +$('fCost').value, t = +$('fTime').value, l = +$('fLevel').value;
     var res = P.filter(function (p) {
@@ -160,18 +208,23 @@ footer button{background:none;border:0;padding:0;text-decoration:underline;curso
     $('count').textContent = res.length + (res.length === 1 ? ' project' : ' projects');
     $('empty').hidden = res.length > 0;
     $('items').innerHTML = res.map(function (p) {
-      return '<li class="item"><button type="button" data-id="' + p.id + '"><span class="name">' + p.icon + ' ' + esc(p.name) + '</span><span class="desc">' + esc(p.desc) + '</span>' +
+      return '<li class="item"><button type="button" data-id="' + esc(p.id) + '">' + (safeSrc(p.photo) ? '<img class="thumb" alt="" src="' + esc(safeSrc(p.photo)) + '">' : '') + '<span class="name">' + p.icon + ' ' + esc(p.name) + '</span><span class="desc">' + esc(p.desc) + '</span>' +
         '<span class="meta">≈ ' + p.cost + ' € · ' + hours(p.time) + ' · ' + LV[p.level] + ' · ' + p.tools.length + ' tools</span></button></li>';
     }).join('');
   }
   $('items').addEventListener('click', function (e) {
     var b = e.target.closest('[data-id]'); if (!b) return;
     var p = P.find(function (x) { return x.id === b.getAttribute('data-id'); });
-    $('dName').textContent = p.icon + ' ' + p.name;
+    $('dName').textContent = p.icon + ' ' + p.name + (p.mine ? ' (yours)' : '');
     var list = function (a, tag) { return '<' + tag + '>' + a.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</' + tag + '>'; };
-    $('dBody').innerHTML = '<p>' + esc(p.desc) + '</p><p class="note">≈ ' + p.cost + ' € · ' + hours(p.time) + ' · ' + LV[p.level] + ' · ' + esc(p.tags.join(', ')) + '</p>' +
+    $('dBody').innerHTML = (safeSrc(p.photo) ? '<img class="photo" alt="Photo of ' + esc(p.name) + '" src="' + esc(safeSrc(p.photo)) + '">' : '') + '<p>' + esc(p.desc) + '</p><p class="note">≈ ' + p.cost + ' € · ' + hours(p.time) + ' · ' + LV[p.level] + ' · ' + esc(p.tags.join(', ')) + '</p>' +
       '<h3>Tools</h3>' + list(p.tools, 'ul') + '<h3>Materials</h3>' + list(p.materials, 'ul') + '<h3>Steps</h3>' + list(p.steps, 'ol') +
-      (p.link ? '<p><a href="' + esc(p.link) + '">Full plan (PDF)</a></p>' : '');
+      (p.link ? '<p><a href="' + esc(p.link) + '">Full plan (PDF)</a></p>' : '') +
+      (p.mine ? '<p><button type="button" class="navbtn" id="dCopy">Copy for projects.js</button> <button type="button" class="navbtn" id="dDel">Delete</button></p><p class="note">To publish: save the photo as img/' + esc(p.id) + '.jpg in the repository and paste the entry into projects.js.</p>' : '');
+    if (p.mine) {
+      $('dCopy').onclick = function () { var c = Object.assign({}, p); delete c.mine; c.tags = c.tags.filter(function (t) { return t !== 'mine'; }); c.photo = c.photo ? 'img/' + c.id + '.jpg' : undefined; navigator.clipboard.writeText('  ' + JSON.stringify(c) + ',').then(function () { $('dCopy').textContent = 'Copied ✓'; }); };
+      $('dDel').onclick = function () { if (!confirm('Delete "' + p.name + '" from this browser?')) return; setMine(mine().filter(function (x) { return x.id !== p.id; })); merge(); draw(); $('dlg').close(); };
+    }
     $('dlg').showModal();
   });
   $('dClose').onclick = function () { $('dlg').close(); };
